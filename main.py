@@ -1,5 +1,6 @@
 import os
 import re
+import requests
 from typing import Dict, Any, Callable
 from anthropic import Anthropic
 
@@ -76,14 +77,72 @@ Only use tools when necessary to complete the user's request. If no tool is need
 
 # Example tools
 def get_weather(city: str) -> str:
-    """Get current weather for a city"""
-    # Mock weather data - replace with real API
-    weather_data = {
-        "london": "Cloudy, 15°C",
-        "paris": "Sunny, 22°C", 
-        "tokyo": "Rainy, 18°C"
-    }
-    return weather_data.get(city.lower(), f"Weather data not available for {city}")
+    """Get current weather for a city using Open-Meteo API"""
+    try:
+        # Step 1: Get coordinates for the city using Nominatim geocoding
+        geocode_url = f"https://nominatim.openstreetmap.org/search"
+        geocode_params = {
+            'city': city,
+            'format': 'json',
+            'limit': 1
+        }
+        geocode_headers = {
+            'User-Agent': 'WeatherAgent/1.0 (example@email.com)'
+        }
+        
+        geo_response = requests.get(geocode_url, params=geocode_params, headers=geocode_headers, timeout=10)
+        geo_data = geo_response.json()
+        
+        if not geo_data:
+            return f"City '{city}' not found. Please check the spelling."
+        
+        latitude = float(geo_data[0]['lat'])
+        longitude = float(geo_data[0]['lon'])
+        location_name = geo_data[0].get('display_name', city).split(',')[0]
+        
+        # Step 2: Get weather data from Open-Meteo API
+        weather_url = "https://api.open-meteo.com/v1/forecast"
+        weather_params = {
+            'latitude': latitude,
+            'longitude': longitude,
+            'current': 'temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code',
+            'timezone': 'auto'
+        }
+        
+        weather_response = requests.get(weather_url, params=weather_params, timeout=10)
+        weather_data = weather_response.json()
+        
+        if 'current' not in weather_data:
+            return f"Weather data not available for {city}"
+        
+        current = weather_data['current']
+        temp = current['temperature_2m']
+        humidity = current['relative_humidity_2m']
+        wind_speed = current['wind_speed_10m']
+        weather_code = current['weather_code']
+        
+        # Map weather codes to descriptions
+        weather_descriptions = {
+            0: "Clear sky",
+            1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
+            45: "Fog", 48: "Depositing rime fog",
+            51: "Light drizzle", 53: "Moderate drizzle", 55: "Dense drizzle",
+            61: "Slight rain", 63: "Moderate rain", 65: "Heavy rain",
+            71: "Slight snow fall", 73: "Moderate snow fall", 75: "Heavy snow fall",
+            80: "Slight rain showers", 81: "Moderate rain showers", 82: "Violent rain showers",
+            95: "Thunderstorm", 96: "Thunderstorm with slight hail", 99: "Thunderstorm with heavy hail"
+        }
+        
+        weather_desc = weather_descriptions.get(weather_code, "Unknown weather condition")
+        
+        return f"{location_name}: {weather_desc}, {temp}°C (Humidity: {humidity}%, Wind: {wind_speed} km/h)"
+        
+    except requests.exceptions.RequestException as e:
+        return f"Network error while fetching weather data: {str(e)}"
+    except (KeyError, IndexError, ValueError) as e:
+        return f"Error parsing weather data: {str(e)}"
+    except Exception as e:
+        return f"Unexpected error getting weather for {city}: {str(e)}"
 
 def calculate(expression: str) -> str:
     """Calculate a mathematical expression"""
@@ -107,8 +166,10 @@ if __name__ == "__main__":
     })
     
     print("Agent Assistant Ready! Type 'quit' or 'exit' to end.")
-    print("Available tools: get_weather, calculate")
-    print("-" * 50)
+    print("Available tools:")
+    print("  • get_weather - Real-time weather data from Open-Meteo API (no API key needed!)")
+    print("  • calculate - Mathematical calculations")
+    print("-" * 70)
     
     while True:
         try:
